@@ -33,6 +33,7 @@ scikit-learn
 statsmodels
 prophet  # optional, can be skipped if not needed
 pytest
+httpx
 ```
 
 ### Run the service
