@@ -2,7 +2,7 @@
 
 FastAPI microservice for occupational demand forecasting, developed in the context of the **SKILLAB** project.
 
-It provides multiple forecasting methods on occupational job ad data:
+It provides multiple forecasting methods on occupational job ad data (currently for "Applications programmers", "Software developers", "Systems analysts", "Web and multimedia developers", "Chemical engineers", "Chemists", "Environmental protection professionals"):
 
 - **SARIMAX**
 - **Prophet** (if installed)
@@ -32,6 +32,7 @@ numpy
 scikit-learn
 statsmodels
 prophet  # optional, can be skipped if not needed
+pytest
 ```
 
 ### Run the service
@@ -87,18 +88,18 @@ Train one or more forecasting models for an occupation.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/train   -H "Content-Type: application/json"   -d '{
-        "occupation": "data_scientist",
-        "methods": ["sarimax", "rf_recursive"],
-        "train_until": "2023-12-01"
+        "occupation": "Chemists",
+        "methods": ["sarimax", "prophet", "rf_recursive", "rf_direct", "hybrid_prophet_rf"],
+        "train_until": "2024-12-31"
       }'
 ```
 
 Response:
 ```json
 {
-  "occupation": "data_scientist",
-  "trained_methods": ["sarimax", "rf_recursive"],
-  "train_last_date": "2023-12-01"
+  "occupation": "Chemists",
+  "trained_methods": ["sarimax", "prophet", "rf_recursive", "rf_direct", "hybrid_prophet_rf"],
+  "train_last_date": "2024-12-31"
 }
 ```
 
@@ -109,7 +110,7 @@ Generate forecasts using a trained model.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/forecast   -H "Content-Type: application/json"   -d '{
-        "occupation": "data_scientist",
+        "occupation": "Chemists",
         "method": "sarimax",
         "horizon": 12,
         "start_after_last": true
@@ -119,18 +120,18 @@ curl -X POST http://127.0.0.1:8000/forecast   -H "Content-Type: application/json
 Response:
 ```json
 {
-  "occupation": "data_scientist",
+  "occupation": "Chemists",
   "method": "sarimax",
-  "train_last_date": "2023-12-01",
-  "forecast_start": "2024-01-01",
-  "forecast_end": "2024-12-01",
+  "train_last_date": "2024-12-31",
+  "forecast_start": "2025-01-01",
+  "forecast_end": "2025-12-01",
   "ground_truth": [
-    {"ds": "2023-11-01", "share_index": 0.0123},
-    {"ds": "2023-12-01", "share_index": 0.0131}
+    {"ds": "2018-07-01", "share_index": 0.0123},
+    {"ds": "2018-08-01", "share_index": 0.0131}
   ],
   "forecast": [
-    {"ds": "2024-01-01", "yhat": 0.0135, "yhat_lower": 0.011, "yhat_upper": 0.016},
-    {"ds": "2024-02-01", "yhat": 0.0138, "yhat_lower": 0.011, "yhat_upper": 0.016}
+    {"ds": "2025-01-01", "yhat": 0.0135, "yhat_lower": 0.011, "yhat_upper": 0.016},
+    {"ds": "2025-02-01", "yhat": 0.0138, "yhat_lower": 0.011, "yhat_upper": 0.016}
   ]
 }
 ```
@@ -149,14 +150,14 @@ Response:
 {
   "models": [
     {
-      "occupation": "data_scientist",
+      "occupation": "Chemists",
       "method": "sarimax",
-      "train_until": "2023-12-01"
+      "train_until": "2024-12-31"
     },
     {
-      "occupation": "data_scientist",
+      "occupation": "Chemists",
       "method": "rf_direct",
-      "train_until": "2023-12-01",
+      "train_until": "2024-12-31",
       "trained_horizon": 24
     }
   ],
