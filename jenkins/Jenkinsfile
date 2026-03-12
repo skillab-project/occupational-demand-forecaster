@@ -41,7 +41,7 @@ pipeline {
         stage("Run_Unit_Tests"){
             steps {
                 echo "***** Running Unit Tests *****"
-                sh "DOCKER_TAG=test docker compose -f docker-compose.yml run -rm occupational-demand-forecaster pytest -q"
+                sh "DOCKER_TAG=test docker compose -f docker-compose.yml run --rm occupational-demand-forecaster pytest -q"
             }
         }
 
