@@ -26,9 +26,11 @@ with columns ["month", "total_jobs", "occupation_jobs"].
 """
 
 import os
+import logging
 import numpy as np
 import pandas as pd
 from datetime import date
+from contextlib import asynccontextmanager
 from typing import Literal, Optional, List, Dict
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -46,7 +48,7 @@ except Exception:
 # -------------------------------------------------------------------
 # App & In-Memory Registry
 # -------------------------------------------------------------------
-app = FastAPI(title="SKILLAB Demand Forecaster", version="0.1.0")
+logger = logging.getLogger(__name__)
 
 # Model registry: keeps trained artifacts in memory
 # Key = (occupation, method), Value = dict with model + metadata
@@ -55,6 +57,14 @@ REGISTRY: Dict[tuple, dict] = {}
 # Dataset location (default = ./datasets)
 DATA_DIR = os.environ.get("OJA_DATA_DIR", "datasets")
 FILENAME_TPL = "total_ads_per_month_{occupation}.csv"
+AUTO_TRAIN_ON_STARTUP = os.environ.get("AUTO_TRAIN_ON_STARTUP", "true").strip().lower() in {"1", "true", "yes", "on"}
+STARTUP_TRAIN_UNTIL = os.environ.get("STARTUP_TRAIN_UNTIL", "2024-12-31") or None
+STARTUP_RF_DIRECT_HORIZON = int(os.environ.get("STARTUP_RF_DIRECT_HORIZON", "24"))
+_DEFAULT_STARTUP_METHODS = "sarimax,rf_recursive,rf_direct,prophet,hybrid_prophet_rf" if _HAS_PROPHET else "sarimax,rf_recursive,rf_direct"
+STARTUP_METHODS = [
+    method.strip() for method in os.environ.get("STARTUP_METHODS", _DEFAULT_STARTUP_METHODS).split(",")
+    if method.strip()
+]
 
 
 # -------------------------------------------------------------------
@@ -127,6 +137,13 @@ FEATURES = [
 # -------------------------------------------------------------------
 Method = Literal["sarimax", "prophet", "rf_recursive", "rf_direct", "hybrid_prophet_rf"]
 
+
+def _parse_method(value: str) -> Method:
+    allowed = {"sarimax", "prophet", "rf_recursive", "rf_direct", "hybrid_prophet_rf"}
+    if value not in allowed:
+        raise ValueError(f"Unsupported startup method '{value}'. Allowed values: {sorted(allowed)}")
+    return value  # type: ignore[return-value]
+
 class TrainResponse(BaseModel):
     occupation: str
     trained_methods: List[Method]
@@ -169,6 +186,77 @@ class ForecastRequest(BaseModel):
     start_after_last: bool = Field(True, description="Forecast begins month after last observation")
     # Optional: fixed start date for forecasting (ignored if start_after_last=True)
     start_date: Optional[str] = None
+
+
+# -------------------------------------------------------------------
+# Train models at startup
+# -------------------------------------------------------------------
+def available_occupations() -> List[str]:
+    """Infer occupation names from dataset filenames in DATA_DIR."""
+    if not os.path.isdir(DATA_DIR):
+        return []
+
+    occupations = []
+    prefix = "total_ads_per_month_"
+    suffix = ".csv"
+    for filename in os.listdir(DATA_DIR):
+        if filename.startswith(prefix) and filename.endswith(suffix):
+            occupations.append(filename[len(prefix):-len(suffix)])
+    return sorted(occupations)
+
+
+def train_method(df: pd.DataFrame, method: Method, train_until: Optional[str]) -> dict:
+    """Train a single forecasting method."""
+    if method == "sarimax":
+        return train_sarimax(df, train_until)
+    if method == "prophet":
+        return train_prophet(df, train_until)
+    if method == "rf_recursive":
+        return train_rf_recursive(df, train_until)
+    if method == "rf_direct":
+        return train_rf_direct(df, horizon=STARTUP_RF_DIRECT_HORIZON, train_until=train_until)
+    if method == "hybrid_prophet_rf":
+        return train_hybrid_prophet_rf(df, train_until)
+    raise HTTPException(400, f"Unknown method {method}")
+
+
+def train_registry_on_startup() -> None:
+    """Preload models into the in-memory registry during application startup."""
+    occupations = available_occupations()
+    if not occupations:
+        logger.warning("Startup training skipped: no datasets found in '%s'.", DATA_DIR)
+        return
+
+    methods = [_parse_method(method) for method in STARTUP_METHODS]
+    if not _HAS_PROPHET:
+        methods = [method for method in methods if method not in {"prophet", "hybrid_prophet_rf"}]
+
+    for occupation in occupations:
+        try:
+            df = load_df(occupation, train_until=STARTUP_TRAIN_UNTIL)
+        except Exception as exc:
+            logger.exception("Startup training failed while loading '%s': %s", occupation, exc)
+            continue
+
+        if df.empty:
+            logger.warning("Startup training skipped '%s': dataset is empty after filtering.", occupation)
+            continue
+
+        for method in methods:
+            try:
+                REGISTRY[(occupation, method)] = train_method(df, method, STARTUP_TRAIN_UNTIL)
+                logger.info("Startup trained %s/%s", occupation, method)
+            except Exception as exc:
+                logger.exception("Startup training failed for %s/%s: %s", occupation, method, exc)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if AUTO_TRAIN_ON_STARTUP:
+        train_registry_on_startup()
+    yield
+
+app = FastAPI(title="SKILLAB Demand Forecaster", version="0.1.0", lifespan=lifespan)
 
 
 # -------------------------------------------------------------------
@@ -525,18 +613,10 @@ def train(req: TrainRequest):
     trained = []
     for method in req.methods:
         key = (req.occupation, method)
-        if method == "sarimax":
-            REGISTRY[key] = train_sarimax(df, req.train_until)
-        elif method == "prophet":
-            REGISTRY[key] = train_prophet(df, req.train_until)
-        elif method == "rf_recursive":
-            REGISTRY[key] = train_rf_recursive(df, req.train_until)
-        elif method == "rf_direct":
+        if method == "rf_direct":
             REGISTRY[key] = train_rf_direct(df, horizon=24, train_until=req.train_until)
-        elif method == "hybrid_prophet_rf":
-            REGISTRY[key] = train_hybrid_prophet_rf(df, req.train_until)
         else:
-            raise HTTPException(400, f"Unknown method {method}")
+            REGISTRY[key] = train_method(df, method, req.train_until)
         trained.append(method)
 
     last_date = df.index.max().date()
