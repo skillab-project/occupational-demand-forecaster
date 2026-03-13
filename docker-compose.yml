@@ -1,0 +1,12 @@
+services:
+  occupational-demand-forecaster:
+    container_name: occupational-demand-forecaster
+    image: ${DOCKER_REG}${DOCKER_REPO}${APP_NAME}:${DOCKER_TAG}
+    build: .
+    environment:
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "8877:8877"
+    restart: unless-stopped
+    labels:
+      io.portainer.accesscontrol.teams: skillab-all
